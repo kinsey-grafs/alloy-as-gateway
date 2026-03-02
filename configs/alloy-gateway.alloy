@@ -1,0 +1,73 @@
+// Alloy Gateway: Receives metrics from collectors + Telegraf (push)
+// Sanitizes/relabels data, then forwards to Mimir or Grafana Cloud
+//
+// Receives: prometheus.remote_write from collectors, HTTP push from Telegraf
+
+logging {
+  level = "info"
+}
+
+// ============================================================================
+// RECEIVE METRICS (from collectors + Telegraf push)
+// ============================================================================
+// Compatible with Prometheus remote_write API - collectors send here,
+// Telegraf can push via outputs.http with prometheusremotewrite format
+
+prometheus.receive_http "api" {
+  http {
+    listen_address = "0.0.0.0"
+    listen_port    = 9999
+  }
+  forward_to = [prometheus.relabel.sanitize.receiver]
+}
+
+// ============================================================================
+// SANITIZE / RELABEL (gateway responsibilities)
+// ============================================================================
+
+prometheus.relabel "sanitize" {
+  forward_to = [prometheus.remote_write.backend.receiver]
+
+  // Add environment label for all metrics
+  rule {
+    target_label  = "environment"
+    replacement   = "demo"
+    action        = "replace"
+  }
+
+  // Add gateway label to track metrics that passed through gateway
+  rule {
+    target_label  = "gateway"
+    replacement   = "alloy"
+    action        = "replace"
+  }
+
+  // Pipeline stage label - makes it visible in Grafana that the gateway processed this
+  rule {
+    target_label  = "pipeline_stage"
+    replacement   = "gateway_sanitized"
+    action        = "replace"
+  }
+
+  // Optional: drop high-cardinality metrics (example - uncomment if needed)
+  // rule {
+  //   source_labels = ["__name__"]
+  //   regex         = "go_.*"
+  //   action        = "drop"
+  // }
+}
+
+// ============================================================================
+// SEND TO GRAFANA CLOUD
+// ============================================================================
+
+prometheus.remote_write "backend" {
+  endpoint {
+    url = env("GRAFANA_CLOUD_PROMETHEUS_URL")
+
+    basic_auth {
+      username = env("GRAFANA_CLOUD_PROMETHEUS_USERNAME")
+      password = env("GRAFANA_CLOUD_PROMETHEUS_PASSWORD")
+    }
+  }
+}

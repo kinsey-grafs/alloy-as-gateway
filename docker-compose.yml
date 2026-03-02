@@ -1,0 +1,96 @@
+# Alloy-as-Gateway Demo
+# Multi-source metrics collection with Alloy collectors and a central gateway
+# Sends metrics to Grafana Cloud (configure via .env)
+#
+# Run: docker compose up -d
+# View: Grafana Cloud (your stack) or Alloy UIs: collector-1 :12345, collector-2 :12346, gateway :12347
+
+services:
+  # ============================================================================
+  # DATA SOURCES (various collection methods)
+  # ============================================================================
+
+  node-exporter:
+    image: prom/node-exporter:latest
+    container_name: node-exporter
+    ports:
+      - "29100:9100"  # Host 29100 to avoid conflict with host-level node_exporter on 9100
+    command:
+      - "--path.rootfs=/host"
+    volumes:
+      - /:/host:ro
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:latest
+    container_name: cadvisor
+    ports:
+      - "8080:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    privileged: true
+
+  telegraf-scrape:
+    image: telegraf:latest
+    container_name: telegraf-scrape
+    volumes:
+      - ./configs/telegraf-scrape.conf:/etc/telegraf/telegraf.conf:ro
+
+  telegraf-push:
+    image: telegraf:latest
+    container_name: telegraf-push
+    volumes:
+      - ./configs/telegraf-push.conf:/etc/telegraf/telegraf.conf:ro
+    depends_on:
+      - alloy-gateway
+
+  # ============================================================================
+  # ALLOY COLLECTORS (scrape sources, remote_write to gateway)
+  # ============================================================================
+
+  alloy-collector-1:
+    image: grafana/alloy:latest
+    container_name: alloy-collector-1
+    ports:
+      - "12345:12345"
+    volumes:
+      - ./configs/alloy-collector-1.alloy:/etc/alloy/config.alloy:ro
+    command: run --server.http.listen-addr=0.0.0.0:12345 /etc/alloy/config.alloy
+    depends_on:
+      - node-exporter
+      - cadvisor
+      - alloy-gateway
+
+  alloy-collector-2:
+    image: grafana/alloy:latest
+    container_name: alloy-collector-2
+    ports:
+      - "12346:12346"
+    volumes:
+      - ./configs/alloy-collector-2.alloy:/etc/alloy/config.alloy:ro
+    command: run --server.http.listen-addr=0.0.0.0:12346 /etc/alloy/config.alloy
+    depends_on:
+      - telegraf-scrape
+      - alloy-gateway
+
+  # ============================================================================
+  # ALLOY GATEWAY (receive, sanitize, forward)
+  # ============================================================================
+
+  alloy-gateway:
+    image: grafana/alloy:latest
+    container_name: alloy-gateway
+    ports:
+      - "12347:12347"
+      - "9999:9999"
+    volumes:
+      - ./configs/alloy-gateway.alloy:/etc/alloy/config.alloy:ro
+    command: run --server.http.listen-addr=0.0.0.0:12347 /etc/alloy/config.alloy
+    environment:
+      - GRAFANA_CLOUD_PROMETHEUS_URL=${GRAFANA_CLOUD_PROMETHEUS_URL}
+      - GRAFANA_CLOUD_PROMETHEUS_USERNAME=${GRAFANA_CLOUD_PROMETHEUS_USERNAME}
+      - GRAFANA_CLOUD_PROMETHEUS_PASSWORD=${GRAFANA_CLOUD_PROMETHEUS_PASSWORD}
+

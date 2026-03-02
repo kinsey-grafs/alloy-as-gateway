@@ -1,0 +1,78 @@
+// Alloy Collector 1: Scrapes Node Exporter + Blackbox Exporter
+// Forwards metrics to the Alloy Gateway via remote_write
+//
+// Data sources: node_exporter (scrape), blackbox (HTTP probes)
+
+logging {
+  level = "info"
+}
+
+// ============================================================================
+// NODE EXPORTER (scrape)
+// ============================================================================
+
+prometheus.scrape "node_exporter" {
+  targets = [
+    {"__address__" = "node-exporter:9100", "job" = "node", "collector" = "collector-1"},
+  ]
+  forward_to      = [prometheus.remote_write.gateway.receiver]
+  scrape_interval = "15s"
+}
+
+// ============================================================================
+// CADVISOR (container metrics - scrape)
+// ============================================================================
+
+prometheus.scrape "cadvisor" {
+  targets = [
+    {"__address__" = "cadvisor:8080", "job" = "cadvisor", "collector" = "collector-1"},
+  ]
+  forward_to      = [prometheus.remote_write.gateway.receiver]
+  scrape_interval = "15s"
+}
+
+// ============================================================================
+// BLACKBOX EXPORTER (HTTP probes - scrape)
+// ============================================================================
+
+prometheus.exporter.blackbox "http_probes" {
+  config = "modules:\n  http_2xx:\n    prober: http\n    timeout: 5s\n    http:\n      valid_status_codes: [200]\n"
+
+  target {
+    name    = "node-exporter-metrics"
+    address = "http://node-exporter:9100/metrics"
+    module  = "http_2xx"
+  }
+
+  target {
+    name    = "grafana-com"
+    address = "https://grafana.com"
+    module  = "http_2xx"
+  }
+}
+
+discovery.relabel "blackbox" {
+  targets = prometheus.exporter.blackbox.http_probes.targets
+
+  rule {
+    target_label  = "collector"
+    replacement   = "collector-1"
+    action        = "replace"
+  }
+}
+
+prometheus.scrape "blackbox" {
+  targets    = discovery.relabel.blackbox.output
+  forward_to = [prometheus.remote_write.gateway.receiver]
+  job_name   = "blackbox"
+}
+
+// ============================================================================
+// SEND TO GATEWAY
+// ============================================================================
+
+prometheus.remote_write "gateway" {
+  endpoint {
+    url = "http://alloy-gateway:9999/api/v1/metrics/write"
+  }
+}

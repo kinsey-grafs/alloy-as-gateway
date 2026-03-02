@@ -1,0 +1,30 @@
+// Alloy Collector 2: Scrapes Telegraf (prometheus_client output)
+// Forwards metrics to the Alloy Gateway via remote_write
+//
+// Data source: Telegraf exposing /metrics (pull-based collection)
+
+logging {
+  level = "info"
+}
+
+// ============================================================================
+// TELEGRAF (scrape - prometheus_client output)
+// ============================================================================
+
+prometheus.scrape "telegraf" {
+  targets = [
+    {"__address__" = "telegraf-scrape:9273", "job" = "telegraf", "collector" = "collector-2"},
+  ]
+  forward_to      = [prometheus.remote_write.gateway.receiver]
+  scrape_interval = "10s"
+}
+
+// ============================================================================
+// SEND TO GATEWAY
+// ============================================================================
+
+prometheus.remote_write "gateway" {
+  endpoint {
+    url = "http://alloy-gateway:9999/api/v1/metrics/write"
+  }
+}
